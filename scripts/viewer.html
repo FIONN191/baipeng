@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>白棚 · 原尺寸对比</title>
+<style>
+*{box-sizing:border-box}
+body{background:#f6f5f2;color:#252426;font:15px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;margin:auto;padding:clamp(14px,4vw,48px);max-width:1420px}
+header,nav,.row{display:flex;align-items:center;flex-wrap:wrap;gap:12px}
+header{justify-content:space-between;border-bottom:1px solid #d9d5ce;padding-bottom:16px}
+h1{font-size:23px;letter-spacing:.05em;margin:0}a{color:#4e3d70;text-underline-offset:4px}a:hover{color:#935232}
+button,select{font:inherit;color:inherit;background:white;border:1px solid #dad6d1;border-radius:7px;padding:7px 12px;max-width:min(360px,94vw);cursor:pointer}
+nav{margin:24px 0 12px}strong{font-size:17px}#count,#note{color:#655f59;font-size:14px}#note{margin-left:auto}
+main{margin-top:20px}figure{margin:0;min-width:0}figcaption{margin-bottom:9px;font-weight:600}
+img{display:block;background:#eceae6}#pairs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;max-width:1156px}
+#pairs a{display:block;overflow:auto;border-radius:4px}#pairs img{width:570px;height:530px;max-width:none}
+#pairs.fit img{width:100%;height:auto}#scene{max-height:72vh;max-width:100%;width:auto;height:auto}
+footer{margin-top:28px;border-top:1px solid #d9d5ce;padding-top:18px}.label{color:#964712}#toggle{margin-left:auto}
+[hidden]{display:none!important}@media(max-width:760px){#pairs{grid-template-columns:1fr}#note{margin-left:0}#toggle{margin-left:0}}
+</style>
+<header><h1>白棚 · 原尺寸对比</h1><a href="原尺寸成片.zip">下载整组主版 ZIP</a></header>
+<nav><button id="prev" type="button">← 上一张</button><select id="pick" aria-label="照片编号"></select><button type="button" id="next">下一张 →</button><span id="count"></span><span id="note"></span></nav>
+<div class="row"><strong id="size"></strong><a id="full" target="_blank" rel="noopener">打开原尺寸主版</a><a class="label" id="extra" target="_blank" rel="noopener">另看 AI 补偿版</a><button id="toggle" type="button">适应窗口</button></div>
+<main>
+<section id="pairs">
+<figure><figcaption id="src"></figcaption><a target="_blank" rel="noopener"><img id="before" alt="处理前的脸部裁片"></a></figure>
+<figure><figcaption>主版 · 重新读取导出的 JPEG</figcaption><a target="_blank" rel="noopener"><img id="after" alt="主版脸部裁片"></a></figure>
+<figure id="alternative" hidden><figcaption class="label">AI 补偿 · 含推测细节，单独另存</figcaption><a target="_blank" rel="noopener"><img id="alt" alt="补偿版裁片"></a></figure>
+</section>
+<footer><figure><figcaption>构图预览 · 点击查看原尺寸主版</figcaption><a target="_blank" rel="noopener"><img id="scene" alt="成片构图"></a></figure></footer>
+</main>
+<script>
+const rows=/*FRAMES*/[], el=id=>document.getElementById(id)
+let idx=0
+rows.forEach((f,i)=>el('pick').add(new Option(f.id,i)))
+function linkImage(key,path,target=path){el(key).src=path;el(key).parentElement.href=target}
+function draw(n){
+  idx=(n+rows.length)%rows.length
+  const f=rows[idx],slug='对比/'+f.slug+'-',url='成片/'+encodeURIComponent(f.id)+'.jpg'
+  el('pick').value=String(idx)
+  el('count').textContent=(idx+1)+' / '+rows.length
+  el('size').textContent=f.width+' × '+f.height+' px  ·  '+(f.bytes/1e6).toFixed(2)+' MB'
+  el('full').href=url
+  el('extra').hidden=el('alternative').hidden=!f.alt
+  el('pairs').hidden=el('toggle').hidden=!f.crop
+  el('note').textContent=f.crop?'脸部原尺寸裁片 570 × 530 px，点击单独打开':'本张仅做全幅对比检查'
+  if(f.crop){
+    el('src').textContent=f.before+' · 处理前'
+    linkImage('before',slug+'before.png')
+    linkImage('after',slug+'after.png')
+  }
+  if(f.alt){
+    el('extra').href='AI细节补偿_另存/'+encodeURIComponent(f.id)+'_AI.jpg'
+    linkImage('alt',slug+'alt.png')
+  }
+  linkImage('scene',slug+'proof.jpg',url)
+}
+el('prev').onclick=()=>draw(idx-1)
+el('next').onclick=()=>draw(idx+1)
+el('pick').onchange=e=>draw(Number(e.target.value))
+el('toggle').onclick=()=>{el('toggle').textContent=el('pairs').classList.toggle('fit')?'按原尺寸显示':'适应窗口'}
+document.addEventListener('keydown',e=>{
+ if(e.target.tagName==='SELECT')return
+ if(e.key==='ArrowRight')draw(idx+1)
+ if(e.key==='ArrowLeft')draw(idx-1)
+})
+draw(0)
+</script>
+</html>

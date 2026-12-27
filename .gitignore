@@ -1,0 +1,19 @@
+# This skill is public. Allowlist only the files maintained in this project.
+*
+!/.gitignore
+!/README.md
+!/SKILL.md
+!/agents/
+!/agents/openai.yaml
+!/references/
+!/references/workflow.md
+!/references/retouch.md
+!/scripts/
+!/scripts/Engine.h
+!/scripts/Detail.cpp
+!/scripts/main.swift
+!/scripts/baipeng.mjs
+!/scripts/deliver.mjs
+!/scripts/viewer.html
+!/tests/
+!/tests/workflow.test.mjs
