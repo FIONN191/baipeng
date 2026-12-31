@@ -123,7 +123,7 @@ function draw(n){
   el('count').textContent=(idx+1)+' / '+rows.length
   el('size').textContent=f.width+' × '+f.height+' px  ·  '+(f.bytes/1e6).toFixed(2)+' MB'
   el('full').href=url
-  el('profile').textContent=f.profile==='natural-v3'?'自然光影 · 原尺寸对比':'原尺寸对比'
+  el('profile').textContent=f.profile==='natural-v4'?'实拍光影 v04 · 原尺寸对比':f.profile==='natural-v3'?'自然光影 · 原尺寸对比':'原尺寸对比'
   el('faces').hidden=!f.crop
   el('extra').hidden=el('alternative').hidden=!f.alt
   el('compare').style.setProperty('--ratio',String(f.width/f.height))

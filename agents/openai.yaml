@@ -1,4 +1,4 @@
 interface:
   display_name: "白棚"
-  short_description: "白棚自然光影修图，逐张清杂物，保留 RAW 发丝、眼妆和真实落地阴影"
-  default_prompt: "用 $baipeng 按自然光影流程处理全部白棚 RAW，逐张用内置生图辅助清理杂物，保留原片发丝和接触影，轻修双眼，原尺寸检查发顶和脸部后交付。"
+  short_description: "白棚实拍光影 v04 修图，逐张清杂物，保留 RAW 发丝、眼妆和真实落地阴影"
+  default_prompt: "用 $baipeng 按实拍光影 v04 流程处理全部白棚 RAW，逐张用内置生图辅助清理杂物，保留原片发丝和接触影，轻修双眼，原尺寸检查发顶和脸部后交付。"

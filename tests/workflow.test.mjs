@@ -161,6 +161,13 @@ test('重修仅复用经校验的同帧输入，隔离旧蒙版、坐标和审�
   assert.match(invoke(['tune', next, 'C', '{"repairs":[[0.6,0,0.1,1,0.1,0]]}'], false), /越界/)
   invoke(['tune', next, 'C', '{"repairs":[[0,0,0.1,0.2,0.03,1]],"fixes":[[0,0,0,0,0.01,1]]}'])
   assert.equal(JSON.parse(fs.readFileSync(join(next, 'job.json'))).frames[0].repairs.length, 1)
+  assert.match(invoke(['tune', next, 'C', '{"highlights":"bad"}'], false), /越界/)
+  for (const highlights of ['protect', 'standard', 'auto']) {
+    invoke(['tune', next, 'C', JSON.stringify({ highlights })])
+    const frame = JSON.parse(fs.readFileSync(join(next, 'job.json'))).frames[0]
+    assert.equal(frame.highlights, highlights)
+    assert.ok(frame.plate && frame.prep && !frame.result && !frame.reviewed)
+  }
   invoke(['tune', next, 'C', '{"ev":0.25}'])
   const changed = JSON.parse(fs.readFileSync(join(next, 'job.json'))).frames[0]
   assert.ok(!changed.prep && !changed.plate)

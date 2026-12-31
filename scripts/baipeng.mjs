@@ -221,7 +221,7 @@ function revise() {
   fs.writeFileSync(join(tmp, 'job.json'), JSON.stringify({ version: 1, frames }, null, 2) + '\n')
   assert(!fs.existsSync(job), '新版本目录已被占用')
   fs.renameSync(tmp, job)
-  log('已建自然光影新版', frames.length, '张，已复用当张生图', edits.size, '张，待逐张核对修补范围')
+  log('已建白棚新版', frames.length, '张，已复用当张生图', edits.size, '张，待逐张核对修补范围')
 }
 function frame(id) {
   const f = state.frames.find((o) => o.id === id)
@@ -277,6 +277,9 @@ function tune(f, text) {
         break
       case 'ev':
         ok = Number.isFinite(value) && Math.abs(value) <= 3
+        break
+      case 'highlights':
+        ok = f.mode === 'full' && ['auto', 'standard', 'protect'].includes(value)
         break
       case 'strength':
         ok = detail(f) && Number.isFinite(value) && value > 0 && value <= 1.3
@@ -347,6 +350,7 @@ function engine(f, task, ai) {
     plate: f.plate?.path,
     backgroundOnlyPass: f.plate?.lightOnly === true,
     ai: ai?.path,
+    highlights: f.highlights,
     fixes: f.fixes,
     repairs: f.repairs,
   }
@@ -368,7 +372,7 @@ function report(f) {
   const r = f.result
   const notes = []
   if (r && bg(f)) {
-    notes.push(r.profile === 'natural-v3' ? '自然光影 · 复核发丝' : '既有版本，重修请用 revise')
+    notes.push(r.profile === 'natural-v4' ? '实拍光影 v04 · 复核发丝和高光' : r.profile === 'background-only' ? '仅清背景' : '既有版本，重修请用 revise')
     if (r.protectedOverlap) notes.push('修补触及保护区')
     if (r.highlightRisk) notes.push('检查前景高光')
     if (r.darkBorder > r.width * r.height * 0.00004) notes.push('核对边缘暗物')

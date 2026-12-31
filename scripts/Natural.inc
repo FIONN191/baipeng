@@ -104,7 +104,7 @@ static void defringe(uint8_t *rgb, int w, int h, float cx, float cy,
 
 static int naturalLight(uint8_t *rgb, uint8_t *mask,
                         const vector<uint8_t> &alpha, const uint8_t *plate,
-                        int w, int h, bool automatic, bool gradeSubject,
+                        int w, int h, bool automatic, int gradeSubject,
                         const float *boxes, const float *regions, int count,
                         float *stats) {
   // Measure the lighting on a coarse grid, then upsample only the correction.
@@ -151,6 +151,14 @@ static int naturalLight(uint8_t *rgb, uint8_t *mask,
   // neutral or bright shoot. The grade is driven by this frame's sweep.
   float lift = rise(245, 220, av);
   float warmth = rise(1, 16, dr + db);
+  // Measure the sweep once per frame. Do not derive local exposure from
+  // distance to the matte, even at translucent edges.
+  const float blend = gradeSubject == 1 ? rise(207, 216, av) : float(gradeSubject == 3);
+  const float adjust = blend * rise(199, 231, av);
+  const bool protect = blend > 0.f;
+  auto shoulder = [](float t) {
+    return t < 220.f ? t : 220.f + 35.f * (1.f - expf(-(t - 220.f) / 35.f));
+  };
   size_t cleaned = 0, protectedSamples = 0, clipped = 0, edgeDark = 0;
   auto softM = lowfreq(M, W, H, 5), broad = lowfreq(M, W, H, 16),
        pl = lowfreq(P, W, H, 15);
@@ -181,14 +189,19 @@ static int naturalLight(uint8_t *rgb, uint8_t *mask,
     float floor = rise(.57f, .97f, y), edge = sq(2 * x - 1);
     float goal = 241.9f + .53f * (g - av) + .24f * (pl[j] - 246.f) -
                  3.2f * edge - 2.4f * floor;
-    goal = clamp(goal, 221.f, 251.f);
+    if (gradeSubject) {
+      float sweep = g + 20.f - 11.f * adjust +
+          (19.f - 10.f * adjust + 7.f * rise(.53f, .96f, x)) *
+          rise(-3, 12, a) * rise(1, 12, b) * rise(67, 38, a + b) * rise(52, 178, g);
+      goal = clamp(.90f * shoulder(sweep) + .10f * goal, 170.f, 251.f);
+    } else {
+      goal = clamp(goal, 221.f, 251.f);
+    }
     float cleanup = rise(.56, .16, broad[j]) * rise(.20f, .01f, softM[j]);
     lf[j] = {g,       a,       b,
              goal,    K[j],    softM[j],
              cleanup, tiny[j], rise(.025f, .0008f, safety[j])};
   }
-  // One continuous scene tone curve. A broad protection mask regulates the
-  // *strength* of the lift only. Small details still come from the sensor.
   vector<Field> row(W);
   // Use eye spacing only to choose a broad working area. A pixel's own
   // brightness, not the matte, determines the light passing between strands.
@@ -207,7 +220,7 @@ static int naturalLight(uint8_t *rgb, uint8_t *mask,
     for (int x = 0; x < W; x++)
       row[x] = lerpF(lf[ty * W + x], lf[min(ty + 1, H - 1) * W + x], v - ty);
     float fy = (y + .5f) / h, floor = rise(.55, .8, fy);
-    float dy2 = sq((y - cy) * radius * .79f);
+
     for (int x = 0; x < w; x++) {
       int i = (y * w + x) * 4;
       float u = max(0.f, (x + .5f) / D - .5f);
@@ -215,74 +228,68 @@ static int naturalLight(uint8_t *rgb, uint8_t *mask,
       Field z = lerpF(row[tx], row[min(tx + 1, W - 1)], u - tx);
       float r = rgb[i], g = rgb[i + 1], b = rgb[i + 2], base = z.g,
             delta = g - base;
-      float near = rise(base - 95.f, base - 7.f, g) * rise(30, -2, r - g) *
-                   rise(69, 28, b - g) * rise(50, 22, g - r);
-      float light = rise(9, 135, g) * (1.f - .70f * rise(176, 252, g));
-      float skin = rise(-7, 18, r - g) * rise(50, 136, g);
-      float adj = lift * light * (13.5f + 1.8f * skin);
-      float rf = r + adj + warmth * light * (4.9f + skin * 1.5f), gf = g + adj,
-            bf = b + adj - warmth * light * (6.f - 1.1f * skin);
-      float hold = rise(.29f, .88f, z.mask);
-      float gain = z.dest - base;
-      float adjG = g + gain;
-      if (delta > 0)
-        adjG = z.dest + (255.f - z.dest) * delta / max(10.f, 255.f - base);
-      // Keep the real direction and penumbra of every cast shadow.
-      float dwall = z.dust * (1.f - .91f * floor) * rise(-38, -11, delta) *
-                    rise(24, 7, delta);
-      adjG = mixf(adjG, z.dest, dwall * .84f);
-      float wb = .94f - .26f * hold;
-      float rc = r - g + z.r * wb, bc = b - g - z.b * wb;
-      float neutral = rise(.5f, 0.f, hold) * rise(27, 8, fabs(rc) + fabs(bc));
-      rc = mixf(rc, -.55f, neutral * .80f);
-      bc = mixf(bc, 1.4f, neutral * .78f);
-      float amt = near * (1 - .61f * hold);
-      // Upper shoulder of the tone curve keeps fabric highlights off the clip.
-      float r1 = mixf(rf, adjG + rc, amt), g1 = mixf(gf, adjG, amt),
-            b1 = mixf(bf, adjG + bc, amt);
-      if (z.allow > .001f && floor > .001f) {
-        float local = z.fine - base;
-        float tone = local < 0 ? z.dest + local
-                               : z.dest + (255.f - z.dest) * local /
-                                              max(10.f, 255.f - base);
-        float heal = z.allow * floor * .89f * rise(-85, -42, delta);
-        r1 = mixf(r1, tone - .65f, heal);
-        g1 = mixf(g1, tone, heal);
-        b1 = mixf(b1, tone + 1.45f, heal);
-      }
       float m = alpha[i / 4] / 255.f;
+      float r1, g1, b1;
       if (gradeSubject) {
-        // Limit local contrast recovery to cool, bright fabric and avoid
-        // sharpening the outline against the wall or smoothing the face.
-        float fiber = rise(.16f, .65f, z.mask) * rise(158, 191, g) *
-                      rise(40, 22, fabs(b - g)) * rise(42, 19, fabs(r - g)) *
-                      rise(1, 7, b - r) * rise(154, 188, z.fine);
-        float weave = clamp(g - z.fine, -11.f, 11.f) * .60f * fiber *
-                      rise(24, 12, fabs(g - z.fine));
-        r1 += weave;
-        g1 += weave;
-        b1 += weave;
-        if (radius > 0) {
-          float area = rise(sq(4.0f), sq(2.05f), sq((x - cx) * radius) + dy2);
-          float neutralHair = (1.f - rise(4, 21, r - g) * rise(35, 95, g)) *
-                              rise(68, 32, b - g) * rise(51, 23, g - r) *
-                              rise(43, 13, g - b);
-          float amount = area * neutralHair;
-          if (amount > 0) {
-            // Map the whole range from dark fibre to open wall with one
-            // monotonic curve. Correct the local sweep's color in proportion
-            // to transmission, leaving dark hair and fine texture intact.
-            float t = sat((g - 5.f) / max(1.f, base - 5.f));
-            float white = z.dest - .10f * max(0.f, gain);
-            float value = g + t * (white - base) + 7.f * lift * (1.f - t);
-            if (delta > 0)
-              value = white + (255.f - white) * delta / max(10.f, 255.f - base);
-            r1 = mixf(r1, value + (r - g) + t * (z.r - .8f), amount);
-            g1 = mixf(g1, value, amount);
-            b1 = mixf(b1, value + (b - g) + t * (1.6f - z.b), amount);
-          }
+        // v04: one response for skin, hair, fabric, sweep and cast shadows.
+        float l = r * .23f + g * .67f + b * .1f;
+        float neutral = rise(-3, 12, g - r) * rise(1, 12, b - g) * rise(67, 38, b - r);
+        float cool = rise(52, 178, l) * neutral;
+        float red = r + (g - r) * .96f * cool;
+        float blue = b - (b - g) * .85f * cool;
+        float d = rise(13, 152, l);
+        float boost = (6.f + 12.f * d) * rise(0, 61, l) +
+                      (19.f + 7.f * rise(.53f, .96f, float(x) / w)) * cool;
+        float level = g + boost + 2.f * d - adjust * (11.f * d + 10.f * cool);
+        float tone = shoulder(level);
+        float weight = rise(0, 135, l);
+        float chroma = 1.f - .30f * rise(217, 259, level);
+        r1 = tone + (red - g) * chroma + (5.5f - 4.8f * cool) * weight;
+        g1 = tone;
+        b1 = tone + (blue - g) * chroma - (6.3f - 5.3f * cool) * weight;
+        if (protect) {
+          float soft = blend * rise(212, 250, l) *
+                       rise(49, 24, max({r, g, b}) - min({r, g, b}));
+          r1 = mixf(r1, tone - .45f, soft);
+          b1 = mixf(b1, tone + 1.f, soft);
         }
       } else {
+        float near = rise(base - 95.f, base - 7.f, g) * rise(30, -2, r - g) *
+                     rise(69, 28, b - g) * rise(50, 22, g - r);
+        float light = rise(9, 135, g) * (1.f - .70f * rise(176, 252, g));
+        float skin = rise(-7, 18, r - g) * rise(50, 136, g);
+        float adj = lift * light * (13.5f + 1.8f * skin);
+        float rf = r + adj + warmth * light * (4.9f + skin * 1.5f), gf = g + adj,
+              bf = b + adj - warmth * light * (6.f - 1.1f * skin);
+        float hold = rise(.29f, .88f, z.mask);
+        float gain = z.dest - base;
+        float adjG = g + gain;
+        if (delta > 0)
+          adjG = z.dest + (255.f - z.dest) * delta / max(10.f, 255.f - base);
+        // Keep the real direction and penumbra of every cast shadow.
+        float dwall = z.dust * (1.f - .91f * floor) * rise(-38, -11, delta) *
+                      rise(24, 7, delta);
+        adjG = mixf(adjG, z.dest, dwall * .84f);
+        float wb = .94f - .26f * hold;
+        float rc = r - g + z.r * wb, bc = b - g - z.b * wb;
+        float neutral = rise(.5f, 0.f, hold) * rise(27, 8, fabs(rc) + fabs(bc));
+        rc = mixf(rc, -.55f, neutral * .80f);
+        bc = mixf(bc, 1.4f, neutral * .78f);
+        float amt = near * (1 - .61f * hold);
+        // Upper shoulder of the tone curve keeps fabric highlights off the clip.
+        r1 = mixf(rf, adjG + rc, amt);
+        g1 = mixf(gf, adjG, amt);
+        b1 = mixf(bf, adjG + bc, amt);
+        if (z.allow > .001f && floor > .001f) {
+          float local = z.fine - base;
+          float tone = local < 0 ? z.dest + local
+                                 : z.dest + (255.f - z.dest) * local /
+                                                max(10.f, 255.f - base);
+          float heal = z.allow * floor * .89f * rise(-85, -42, delta);
+          r1 = mixf(r1, tone - .65f, heal);
+          g1 = mixf(g1, tone, heal);
+          b1 = mixf(b1, tone + 1.45f, heal);
+        }
         // In background-only mode retain the original subject, including
         // colored subjects missed by the matte. No face or skin grading.
         float wgt = (1.f - m) * near;

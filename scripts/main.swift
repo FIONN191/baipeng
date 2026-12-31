@@ -7,6 +7,7 @@ import Vision
 struct Request: Decodable {
   let task, mode, raw, work: String
   let base, plate, mask, ai: String?
+  let highlights: String?
   let roi: [Int]?
   let fixes, repairs: [[Float]]?
   let backgroundOnlyPass: Bool?
@@ -152,9 +153,11 @@ func background(
   }
   let lightOnly = q.backgroundOnlyPass == true
   var metrics = [Float](repeating: 0, count: 4)
+  let grade: Int32 = q.mode != "full" ? 0 :
+    (q.highlights == "standard" ? 2 : (q.highlights == "protect" ? 3 : 1))
   let frac = bp_blend(
     &pixels, &m, bg, lightOnly ? nil : guide,
-    Int32(pw), Int32(ph), Int32(w), Int32(h), q.mask == nil ? 1 : 0, q.mode == "full" ? 1 : 0,
+    Int32(pw), Int32(ph), Int32(w), Int32(h), q.mask == nil ? 1 : 0, grade,
     boxes.isEmpty ? nil : boxes, changes.flatMap { $0 }, Int32(changes.count),
     zones.flatMap { $0 }, Int32(zones.count), &metrics)
   guard frac != -4 else { throw Failure("原片白棚样本不足，请检查显影、保护蒙版和局部修补范围") }
@@ -169,7 +172,8 @@ func background(
   }
   try exportMap("matte.png", CIVector(x: 1, y: 0, z: 0, w: 0))
   try exportMap("repair.png", CIVector(x: 0, y: 1, z: 0, w: 0))
-  result["profile"] = "natural-v3"
+  result["profile"] = grade == 0 ? "background-only" : "natural-v4"
+  if grade != 0 { result["highlights"] = q.highlights ?? "auto" }
   result["backgroundOnlyPass"] = lightOnly
   result["repairedPixels"] = Int(metrics[0])
   result["protectedOverlap"] = Int(metrics[1])

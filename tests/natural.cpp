@@ -39,7 +39,7 @@ int main() {
     }
   plate = guide;
   assert(bp_plate(plate.data(), W, H) > .5);
-  auto render = [&](Buffer &image, Buffer &mask, bool grade,
+  auto render = [&](Buffer &image, Buffer &mask, int grade,
                     const uint8_t *from, int zones, const float *fix = nullptr,
                     int strokes = 0) {
     return bp_blend(image.data(), mask.data(), plate.data(), from, W, H, W, H,
@@ -63,6 +63,38 @@ int main() {
   assert(mask2[at(12, 12) + 1] == 0 && other[at(12, 12)] < 90);
   mask2 = matte;
   other = raw;
+  // A broad change in protection should not create a light ring. Compare
+  // identical scene pixels on both sides, including a fine strand.
+  Buffer expanded = matte, baseline = raw, shifted = raw;
+  for (int y = 211; y < 449; ++y)
+    for (int x = 420; x < 500; ++x)
+      put(expanded, x, y, 255, 255, 255);
+  Buffer original = matte;
+  assert(render(baseline, original, 1, guide.data(), 0) > 0);
+  assert(render(shifted, expanded, 1, guide.data(), 0) > 0);
+  assert(baseline == shifted);
+
+  // Auto selects the protected response on a bright sweep. Keep the
+  // highlight gradient and avoid a clipped white plateau.
+  Buffer bright = raw;
+  for (int y = 0; y < H; ++y)
+    for (int x = 470; x < W; ++x)
+      put(bright, x, y, 225, 230, 236);
+  for (int y = 0; y < H; ++y)
+    for (int x = 0; x < 200; ++x)
+      put(bright, x, y, 225, 230, 236);
+  put(bright, 500, 500, 235, 240, 246);
+  Buffer standard = bright, protectedShot = bright;
+  for (int mode : {1, 2, 3}) {
+    Buffer map = matte;
+    Buffer &shot = mode == 1 ? bright : mode == 2 ? standard : protectedShot;
+    assert(render(shot, map, mode, guide.data(), 0) > 0);
+  }
+  assert(bright == protectedShot);
+  int test = at(501, 500) + 1;
+  assert(bright[test] < standard[test]);
+  assert(bright[test] < bright[test - 4] && bright[test - 4] < 255);
+
   float brushes[] = {.06f, .07f, .06f, .07f, .03f, 0,
                      .06f, .07f, .06f, .07f, .01f, 1};
   assert(render(other, mask2, false, guide.data(), 0, brushes, 2) > 0);
