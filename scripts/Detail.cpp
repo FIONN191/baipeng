@@ -557,12 +557,10 @@ float bp_plate(uint8_t *rgba, int w, int h) {
     auto c = rgba + 4 * p;
     int lo = min({c[0], c[1], c[2]}), hi = max({c[0], c[1], c[2]});
     float floor = sm((float(p / w) / h - .63f) / .27f);
-    if (c[3] < 250 || lo < 224 - 32 * floor || hi - lo > 16)
+    if (c[3] < 250 || lo < 224 - 58 * floor || hi - lo > 16 + 9 * floor)
       continue;
     float v = .30f * c[0] + .59f * c[1] + .11f * c[2];
-    float target =
-        clamp(253.5f - (255.f - v) * (.135f + .30f * floor) - 1.75f * floor,
-              224.f, 254.f);
+    float target = clamp(v, 213.f, 254.f);
     for (int i = 0; i < 3; i++)
       c[i] = clamp(int(lroundf(target + (c[i] - v) * .17f)), 0, 255);
     c[3] = 255;
@@ -689,52 +687,56 @@ static void extendProps(vector<uint8_t> &alpha, const uint8_t *rgb,
     }
 }
 
-// Blend in display space. An opaque painted foreground must preserve every
-// sample. Auto mattes benefit from the native RAW edge if the preview blurred a
-// boundary.
+#include "Natural.inc"
+
 float bp_blend(uint8_t *rgba, uint8_t *mask, const uint8_t *plate,
                const uint8_t *guide, int gw, int gh, int w, int h,
-               int automatic, const float *boxes, const float *fixes,
-               int count) {
+               int automatic, int gradeSubject, const float *boxes,
+               const float *fixes, int count, const float *repairs, int zones,
+               float *stats) {
   int n = w * h;
   vector<uint8_t> alpha(n);
-  for (int p = 0; p < n; p++)
+  for (int p = 0; p < n; p++) {
     alpha[p] = mask[4 * p];
-  // Reject empty backdrops and grossly mismatched subjects, using only the
-  // low-resolution positions of dark foreground samples from the generated
-  // frame.
-  int samples = 0, matched = 0, totalDark = 0;
-  double nGrid = 0, sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0;
-  for (int y = 0; y < h; y += 12)
-    for (int x = 0; x < w; x += 12) {
-      int p = y * w + x;
-      int u = int((x + .5) * gw / w), v = int((y + .5) * gh / h);
-      const uint8_t *g = guide + 4 * (v * gw + u);
-      bool ink = min({g[0], g[1], g[2]}) < 201;
-      totalDark += ink;
-      double a = alpha[p] / 255. * max(0, 218 - int(rgba[4 * p + 1]));
-      double b = max(0, 218 - int(g[1]));
-      sx += a;
-      sy += b;
-      sxx += a * a;
-      syy += b * b;
-      sxy += a * b;
-      nGrid++;
-      if (alpha[p] < 224 ||
-          max({rgba[4 * p], rgba[4 * p + 1], rgba[4 * p + 2]}) > 156)
-        continue;
-      samples++;
-      matched += ink;
-    }
-  const double corr =
-      (sxy - sx * sy / nGrid) /
-      sqrt(max(1., (sxx - sx * sx / nGrid) * (syy - sy * sy / nGrid)));
-  if (totalDark < 12 ||
-      (samples > 60 && (matched < .65f * samples || corr < .72)))
-    return -3;
-  if (automatic)
-    extendProps(alpha, rgba, guide, gw, gh, w, h);
-
+    mask[4 * p + 1] = 0;
+  }
+  if (guide) {
+    // Reject empty backdrops and grossly mismatched subjects, using only the
+    // low-resolution positions of dark foreground samples from the generated
+    // frame.
+    int samples = 0, matched = 0, totalDark = 0;
+    double nGrid = 0, sx = 0, sy = 0, sxx = 0, syy = 0, sxy = 0;
+    for (int y = 0; y < h; y += 12)
+      for (int x = 0; x < w; x += 12) {
+        int p = y * w + x;
+        int u = min(gw - 1, int((x + .5) * gw / w)),
+            v = min(gh - 1, int((y + .5) * gh / h));
+        const uint8_t *g = guide + 4 * (v * gw + u);
+        bool ink = min({g[0], g[1], g[2]}) < 201;
+        totalDark += ink;
+        double a = alpha[p] / 255. * max(0, 218 - int(rgba[4 * p + 1]));
+        double b = max(0, 218 - int(g[1]));
+        sx += a;
+        sy += b;
+        sxx += a * a;
+        syy += b * b;
+        sxy += a * b;
+        nGrid++;
+        if (alpha[p] < 224 ||
+            max({rgba[4 * p], rgba[4 * p + 1], rgba[4 * p + 2]}) > 156)
+          continue;
+        samples++;
+        matched += ink;
+      }
+    const double corr =
+        (sxy - sx * sy / nGrid) /
+        sqrt(max(1., (sxx - sx * sx / nGrid) * (syy - sy * sy / nGrid)));
+    if (totalDark < 12 ||
+        (samples > 60 && (matched < .65f * samples || corr < .72)))
+      return -3;
+    if (automatic && zones)
+      extendProps(alpha, rgba, guide, gw, gh, w, h);
+  }
   // Optional normalized brush segments, applied after the automatic matte.
   for (int k = 0; k < count; k++) {
     const float *v = fixes + k * 6;
@@ -750,15 +752,16 @@ float bp_blend(uint8_t *rgba, uint8_t *mask, const uint8_t *plate,
         float amount = sm((r - hypotf(x - x0 - t * dx, y - y0 - t * dy)) /
                           max(1.f, min(r * .15f, 4.f)));
         auto &a = alpha[y * w + x];
+        auto &erase = mask[4 * (y * w + x) + 1];
+        erase = lroundf(erase * (1 - amount) + 255.f * (1 - v[5]) * amount);
         a = lroundf(a * (1 - amount) + 255.f * v[5] * amount);
       }
   }
   int kept = 0;
-  int bottom = 0;
+
   for (int p = 0; p < n; p++) {
     if (alpha[p] > 175) {
       kept++;
-      bottom = p / w;
     }
   }
   float fraction = kept / float(n);
@@ -772,72 +775,7 @@ float bp_blend(uint8_t *rgba, uint8_t *mask, const uint8_t *plate,
         return -2;
     }
   }
-  vector<uint8_t> src;
-  if (automatic) {
-    src.resize(n);
-    for (int p = 0; p < n; p++)
-      src[p] = (rgba[4 * p] + 2 * rgba[4 * p + 1] + rgba[4 * p + 2]) / 4;
-  }
-  int r = clamp(max(w, h) / 750, 3, 14);
-  // Map likely foreground contact points for a small, soft floor-shadow band.
-  vector<int> feet(w, -1);
-  if (automatic && bottom > .58f * h && bottom < h - 2 * r) {
-    for (int j = max(0, bottom - h / 7); j <= bottom; j++)
-      for (int x = 0; x < w; x++)
-        if (alpha[j * w + x] > 192)
-          feet[x] = j;
-  }
-  vector<float> falloff(w);
-  for (int x = 0; x < w; x++)
-    if (feet[x] >= 0)
-      for (int i = max(0, x - 12 * r); i <= min(w - 1, x + 12 * r); i++)
-        falloff[i] =
-            max(falloff[i], sm(1.f - fabsf(float(i - x)) / (12 * r)) *
-                                sm(1.f - float(bottom - feet[x]) / (13 * r)));
-  for (int p = 0; p < n; p++) {
-    int x = p % w, y = p / w;
-    float a = alpha[p] / 255.f;
-    if (automatic) {
-      if (a > .974f)
-        a = 1;
-      else if (a < .015f)
-        a = 0;
-      else if (x >= r && x < w - r && y >= r && y < h - r) {
-        float z = 0, t = 0, zz = 0, zt = 0, k = 0;
-        int step = max(1, r / 3);
-        for (int dy = -r; dy <= r; dy += step)
-          for (int dx = -r; dx <= r; dx += step) {
-            int q = p + dy * w + dx;
-            float l = src[q], m = alpha[q] / 255.f;
-            z += l;
-            t += m;
-            zz += l * l;
-            zt += l * m;
-            k++;
-          }
-        z /= k;
-        t /= k;
-        float slope = (zt / k - z * t) / (max(0.f, zz / k - z * z) + 48.f);
-        float local = t + slope * (src[p] - z);
-        a = sm((.26f * a + .74f * local - .065f) / .83f);
-      }
-    }
-    mask[p * 4] = mask[p * 4 + 1] = mask[p * 4 + 2] = lroundf(255 * a);
-    mask[p * 4 + 3] = 255;
-    if (a >= 1)
-      continue;
-    float shadow = 0;
-    if (automatic && falloff[x] && abs(y - bottom) < 10 * r) {
-      int lo = min({rgba[4 * p], rgba[4 * p + 1], rgba[4 * p + 2]});
-      if (lo > 145)
-        shadow = falloff[x] * sm(1.f - fabsf(float(y - bottom)) / (10 * r)) *
-                 clamp((233.f - src[p]) * .32f, 0.f, 19.f);
-    }
-    for (int c = 0; c < 3; c++) {
-      int i = 4 * p + c;
-      rgba[i] = clamp(
-          int(lroundf(a * rgba[i] + (1.f - a) * (plate[i] - shadow))), 0, 255);
-    }
-  }
-  return fraction;
+  int outcome = naturalLight(rgba, mask, alpha, plate, w, h, automatic,
+                             gradeSubject, boxes, repairs, zones, stats);
+  return outcome < 0 ? float(outcome) : fraction;
 }

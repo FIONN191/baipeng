@@ -17,3 +17,5 @@
 !/scripts/viewer.html
 !/tests/
 !/tests/workflow.test.mjs
+!/scripts/Natural.inc
+!/tests/natural.cpp

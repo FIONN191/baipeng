@@ -12,6 +12,7 @@ process.umask(0o077)
 const usage = [
   'node baipeng.mjs doctor',
   'node baipeng.mjs init JOB full|background|face|develop LIST.tsv [BASE_DIR]',
+  'node baipeng.mjs revise NEW_JOB OLD_JOB [ID ...]',
   'node baipeng.mjs prepare|render|status JOB [ID ...]',
   'node baipeng.mjs add JOB ID IMAGEGEN_RESULT',
   'node baipeng.mjs mask JOB ID FILE.png|auto',
@@ -72,7 +73,7 @@ function call(tool, argv, options = {}) {
     throw new Error(e.stderr?.trim() || e.message)
   }
 }
-const sources = ['main.swift', 'Engine.h', 'Detail.cpp']
+const sources = ['main.swift', 'Engine.h', 'Detail.cpp', 'Natural.inc']
 const build = sha(
   [process.arch, process.platform, ...sources.map((f) => hash(join(here, f)))].join(':'),
 ).slice(0, 20)
@@ -156,6 +157,9 @@ function init() {
     )
     frames.push({ id, mode, raw: origin, base: base ? tracked(base) : undefined, ev, strength: 0.95 })
   }
+  begin(frames)
+}
+function begin(frames) {
   assert(frames.length, '清单为空')
   assert(!fs.existsSync(job), '版本目录已存在。续跑请使用 status，新工作用新目录。')
   fs.mkdirSync(dirname(job), { recursive: true })
@@ -164,6 +168,60 @@ function init() {
   state = { version: 1, frames }
   save()
   log('已登记', frames.length, '张，任务目录', job)
+}
+// Reuse only same-frame inputs. A new job deliberately has no previous
+// retouch coordinates, rendered output, approval or AI face alternative.
+function revise() {
+  const [source, ...ids] = args
+  assert(source && !fs.existsSync(job), 'revise 需要新目录和原任务目录')
+  const old = JSON.parse(read(join(source, 'job.json')))
+  assert(old.version === 1 && Array.isArray(old.frames) && old.frames.length, '无效原任务')
+  const list = ids.length ? ids : old.frames.map((f) => f.id)
+  const originals = new Set(), edits = new Set(), frames = []
+  for (const id of list) {
+    const hits = old.frames.filter((f) => equalID(f.id, id))
+    assert(validID(id) && hits.length === 1 && hits[0].id === id, '无法唯一匹配 ' + id)
+    const f = hits[0]
+    assert(bg(f) && !f.base && !originals.has(f.raw.sha), '需要独立的白棚 RAW ' + id)
+    originals.add(f.raw.sha)
+    assert(f.prep?.preview && Array.isArray(f.prep.boxes), '原任务未显影 ' + id)
+    const { mode, raw, prep, ev, roi, strength } = f
+    const previous = f.result?.files?.['proof.jpg']
+    const item = { id, mode, raw, prep, ev, roi, strength, previous }
+    if (f.plate) {
+      assert(f.plate.previewSHA === prep.preview.sha, '生图输入与该张显影不一致 ' + id)
+      assert(!edits.has(f.plate.sha) && f.plate.sha !== prep.preview.sha, '重复或无效生图 ' + id)
+      edits.add(f.plate.sha)
+      const { path, sha, previewSHA } = f.plate
+      item.plate = { path, sha, previewSHA }
+      // Historical same-shot light-only edits have no human silhouette.
+      // Only accept an explicit marker on the existing matched record.
+      if (f.result?.backgroundOnlyPass === true || f.plate.lightOnly === true)
+        item.plate.lightOnly = true
+    }
+    check(item)
+    frames.push(item)
+  }
+  // Keep all work assets independent of the prior job. RAW stays read-only.
+  fs.mkdirSync(dirname(job), { recursive: true })
+  const tmp = fs.mkdtempSync(join(dirname(job), '.revise-'))
+  fs.mkdirSync(join(tmp, '工作'))
+  for (const f of frames) {
+    for (const [suffix, ref] of [
+      ['preview.jpg', f.prep.preview], ['mask.png', f.prep.auto],
+      ['edit.img', f.plate], ['previous.jpg', f.previous],
+    ]) {
+      if (!ref) continue
+      const relative = join('工作', f.id + '-' + suffix)
+      fs.copyFileSync(ref.path, join(tmp, relative), fs.constants.COPYFILE_EXCL)
+      verify({ ...ref, path: join(tmp, relative) })
+      ref.path = join(job, relative)
+    }
+  }
+  fs.writeFileSync(join(tmp, 'job.json'), JSON.stringify({ version: 1, frames }, null, 2) + '\n')
+  assert(!fs.existsSync(job), '新版本目录已被占用')
+  fs.renameSync(tmp, job)
+  log('已建自然光影新版', frames.length, '张，已复用当张生图', edits.size, '张，待逐张核对修补范围')
 }
 function frame(id) {
   const f = state.frames.find((o) => o.id === id)
@@ -180,6 +238,8 @@ function attach(f, kind, path) {
           g.raw,
           g.base,
           g.prep?.preview,
+          g.previous,
+          g.result?.files['proof.jpg'],
           g.result?.files['full.jpg'],
           g.result?.files['before.png'],
         ].some((t) => t?.sha === sha),
@@ -221,6 +281,7 @@ function tune(f, text) {
       case 'strength':
         ok = detail(f) && Number.isFinite(value) && value > 0 && value <= 1.3
         break
+      case 'repairs':
       case 'fixes':
         ok =
           bg(f) &&
@@ -232,6 +293,7 @@ function tune(f, text) {
               a.every((n) => Number.isFinite(n) && n >= 0 && n <= 1) &&
               a[4] > 0 &&
               a[4] <= 0.25 &&
+              (key === 'fixes' || (a[0] < a[2] && a[1] < a[3])) &&
               [0, 1].includes(a[5]),
           )
         break
@@ -260,7 +322,9 @@ function check(f) {
     verify(f.prep.preview)
     if (f.prep.auto && !f.mask) verify(f.prep.auto)
   }
-  for (const t of [f.mask, f.plate, f.ai]) if (t) verify(t)
+  if (f.plate && f.prep)
+    assert(f.plate.previewSHA === f.prep.preview.sha, '请核实本帧显影并重新登记生图 ' + f.id)
+  for (const t of [f.mask, f.plate, f.ai, f.previous]) if (t) verify(t)
   for (const r of [f.result, f.alternate]) if (r) for (const t of Object.values(r.files)) verify(t)
 }
 function engine(f, task, ai) {
@@ -281,8 +345,10 @@ function engine(f, task, ai) {
     roi: f.roi,
     mask: f.mask?.path,
     plate: f.plate?.path,
+    backgroundOnlyPass: f.plate?.lightOnly === true,
     ai: ai?.path,
     fixes: f.fixes,
+    repairs: f.repairs,
   }
   const meta = JSON.parse(call(binary(), [], { input: JSON.stringify(req) }))
   if (task === 'prepare')
@@ -293,12 +359,22 @@ function engine(f, task, ai) {
     }
   assert(f.prep.width === meta.width && f.prep.height === meta.height, '成片尺寸不一致')
   const names = ['full.jpg', 'proof.jpg']
-  if (bg(f)) names.push('matte.png')
+  if (bg(f)) names.push('matte.png', 'repair.png')
   if (f.prep.boxes.length) names.push('before.png', 'after.png')
   const files = Object.fromEntries(names.map((n) => [n, tracked(join(work, 'render', n))]))
   return { build, ...meta, files }
 }
 function report(f) {
+  const r = f.result
+  const notes = []
+  if (r && bg(f)) {
+    notes.push(r.profile === 'natural-v3' ? '自然光影 · 复核发丝' : '既有版本，重修请用 revise')
+    if (r.protectedOverlap) notes.push('修补触及保护区')
+    if (r.highlightRisk) notes.push('检查前景高光')
+    if (r.darkBorder > r.width * r.height * 0.00004) notes.push('核对边缘暗物')
+    if (r.backgroundOnlyPass) notes.push('复用同帧棚光')
+    if (r.profile && !r.repairedPixels) notes.push('未大面积修补，请确认画面无杂物')
+  }
   log(
     f.id,
     stage(f),
@@ -306,6 +382,7 @@ function report(f) {
     f.prep?.preview.path || '',
     f.result?.files['proof.jpg'].path || '',
     f.result?.heavy ? '重度失焦候选，请看裁片' : '',
+    notes.join(' · '),
   )
 }
 function batch(items) {
@@ -351,6 +428,7 @@ function main() {
   if (command === 'doctor') return log('本机引擎已就绪', binary())
   assert(root, usage)
   if (command === 'init') return init()
+  if (command === 'revise') return revise()
   state = JSON.parse(read(ledger))
   assert(
     state.version === 1 &&
@@ -390,8 +468,10 @@ function main() {
   else if (command === 'add' || command === 'mask') {
     assert(bg(f) && f.prep, '先在背景模式中 prepare')
     const key = command === 'add' ? 'plate' : 'mask'
+    verify(f.raw)
+    verify(f.prep.preview)
     const file = key === 'mask' && value === 'auto' ? undefined : attach(f, key, value)
-    if (file?.sha !== f[key]?.sha) {
+    if (file?.sha !== f[key]?.sha || (key === 'plate' && f.plate?.previewSHA !== f.prep.preview.sha)) {
       invalidate(f)
       f[key] = file
       if (key === 'plate') f.plate.previewSHA = f.prep.preview.sha

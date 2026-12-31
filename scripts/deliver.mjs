@@ -24,6 +24,20 @@ export function deliver(job, frames, hash) {
     copy(r.files['full.jpg'], join(main, file))
     const slug = String(names.length).padStart(4, '0')
     const crop = Boolean(r.files['after.png'])
+    copy(f.prep.preview, join(view, slug + '-input.jpg'))
+    if (f.previous) copy(f.previous, join(view, slug + '-previous.jpg'))
+    const b = f.prep.boxes
+    // Center a scrollable, native-pixel view near the hairline. This uses the
+    // delivered JPEG on demand, never an upsampled proof or a generated crop.
+    let head
+    if (b?.length >= 8) {
+      const dx = (b[4] + b[6] - b[0] - b[2]) / 2
+      const dy = (b[5] + b[7] - b[1] - b[3]) / 2
+      head = [
+        Math.round((b[0] + b[2] + b[4] + b[6]) / 4 + 0.95 * dy),
+        Math.round((b[1] + b[3] + b[5] + b[7]) / 4 - 0.95 * dx),
+      ]
+    }
     for (const tag of ['before.png', 'after.png', 'proof.jpg']) {
       if (r.files[tag]) copy(r.files[tag], join(view, slug + '-' + tag))
     }
@@ -38,6 +52,10 @@ export function deliver(job, frames, hash) {
       width: r.width,
       height: r.height,
       crop,
+      head,
+      previous: Boolean(f.previous),
+      profile: r.profile,
+      lightOnly: r.backgroundOnlyPass,
       alt: Boolean(f.alternate),
       before: f.base ? '已有成片' : 'RAW 显影',
       mode: f.mode,

@@ -78,6 +78,8 @@ test('离线对比页与 ZIP 主版隔离', { skip: process.platform !== 'darwin
       id,
       mode: 'face',
       raw: { sha: 'test' },
+      prep: { preview: fn(k + '-input.jpg'), boxes: [60, 50, 80, 70, 120, 50, 140, 70] },
+      previous: k ? undefined : fn('previous.jpg'),
       result: { width: 4200, height: 6300, files },
       alternate: k ? null : { files: { 'full.jpg': fn('alt.jpg'), 'after.png': fn('alt.png') } },
     }
@@ -95,15 +97,84 @@ test('离线对比页与 ZIP 主版隔离', { skip: process.platform !== 'darwin
   const nodes = {},
     document = {
       addEventListener() {},
-      getElementById: (id) => (nodes[id] ??= { add() {}, parentElement: {} }),
+      getElementById: (id) => (nodes[id] ??= {
+        add() {}, parentElement: {}, setAttribute() {}, style: { setProperty() {} },
+        classList: { toggle() {} }, clientWidth: 120, clientHeight: 120,
+      }),
     }
   vm.runInNewContext(html.match(/<script>([\s\S]*?)<\/script>/)[1], { document, Option: class {} })
   assert.equal(nodes.extra.hidden, false)
+  assert.match(nodes.source.src, /-previous.jpg$/)
+  nodes.reference.onclick()
+  assert.match(nodes.source.src, /-input.jpg$/)
+  nodes.switch.onclick()
+  nodes.divider.oninput({ target: { value: 30 } })
+  nodes.hair.onclick()
+  assert.equal(nodes.native.src, nodes.full.href)
+  assert.equal(nodes.native.width, 4200)
   assert.ok(fs.existsSync(join(out.folder, decodeURIComponent(nodes.extra.href))))
   nodes.next.onclick()
   assert.equal(nodes.extra.hidden, true)
-  for (const path of [nodes.full.href, nodes.before.src, nodes.after.src, nodes.scene.src])
+  assert.equal(nodes.reference.hidden, true)
+  assert.equal(nodes.native.src, nodes.full.href)
+  for (const path of [nodes.full.href, nodes.before.src, nodes.after.src, nodes.scene.src, nodes.source.src])
     assert.ok(fs.existsSync(join(out.folder, decodeURIComponent(path))))
   nodes.prev.onclick()
   assert.equal(nodes.pick.value, '0')
+})
+
+test('重修仅复用经校验的同帧输入，隔离旧蒙版、坐标和审批', (t) => {
+  const dir = temp(t), first = join(dir, 'original'), next = join(dir, 'out', 'new')
+  make(join(dir, 'C.NEF'), 'raw')
+  const list = make(join(dir, 'list.tsv'), 'C.NEF\n')
+  invoke(['init', first, 'full', list.path])
+  const ledger = join(first, 'job.json')
+  const old = JSON.parse(fs.readFileSync(ledger))
+  const f = old.frames[0]
+  f.prep = {
+    boxes: [], auto: make(join(dir, 'mask'), 'matte'),
+    preview: make(join(dir, 'src'), 'input'),
+  }
+  f.plate = { ...make(join(dir, 'img'), 'edit'), previewSHA: 'different' }
+  f.fixes = [[0, 0, 1, 1, 0.1, 0]]
+  f.repairs = [[0, 0, 1, 1, 0.1, 1]]
+  f.result = { files: { 'proof.jpg': make(join(dir, 'previous'), 'old proof') } }
+  f.reviewed = 'old'
+  make(ledger, JSON.stringify(old))
+  assert.match(invoke(['revise', next, first], false), /显影不一致/)
+  assert.ok(!fs.existsSync(next))
+  f.plate.previewSHA = f.prep.preview.sha
+  const originalHash = make(ledger, JSON.stringify(old)).sha
+  assert.match(invoke(['revise', next, first, 'C', 'C'], false), /独立/)
+  invoke(['revise', next, first])
+  const result = JSON.parse(fs.readFileSync(join(next, 'job.json'))).frames[0]
+  assert.equal(result.raw.sha, f.raw.sha)
+  assert.equal(result.plate.previewSHA, f.prep.preview.sha)
+  assert.equal(result.previous.sha, f.result.files['proof.jpg'].sha)
+  for (const key of ['repairs', 'reviewed', 'result', 'fixes', 'ai', 'alternate'])
+    assert.ok(!(key in result))
+  for (const file of [result.plate, result.previous, result.prep.auto, result.prep.preview]) {
+    assert.ok(file.path.startsWith(join(next, '工作')))
+    assert.equal(hash(file.path), file.sha)
+  }
+  assert.match(invoke(['add', next, 'C', result.previous.path], false), /原素材/)
+  assert.match(invoke(['tune', next, 'C', '{"repairs":[[0.6,0,0.1,1,0.1,0]]}'], false), /越界/)
+  invoke(['tune', next, 'C', '{"repairs":[[0,0,0.1,0.2,0.03,1]],"fixes":[[0,0,0,0,0.01,1]]}'])
+  assert.equal(JSON.parse(fs.readFileSync(join(next, 'job.json'))).frames[0].repairs.length, 1)
+  invoke(['tune', next, 'C', '{"ev":0.25}'])
+  const changed = JSON.parse(fs.readFileSync(join(next, 'job.json'))).frames[0]
+  assert.ok(!changed.prep && !changed.plate)
+  assert.equal(hash(ledger), originalHash)
+})
+
+test('原生合成保留接触影和碎发，仅在标记区域修补', { skip: process.platform !== 'darwin' }, (t) => {
+  const exe = join(temp(t), 'native')
+  const src = fileURLToPath(new URL('../scripts/Detail.cpp', import.meta.url))
+  const fixture = fileURLToPath(new URL('natural.cpp', import.meta.url))
+  const build = spawnSync('/usr/bin/xcrun', [
+    'clang++', '-std=c++17', '-O1', fixture, src, '-framework', 'Accelerate', '-o', exe,
+  ], { encoding: 'utf8' })
+  assert.equal(build.status, 0, build.stderr)
+  const run = spawnSync(exe, [], { encoding: 'utf8' })
+  assert.equal(run.status, 0, run.stderr)
 })

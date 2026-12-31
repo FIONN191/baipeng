@@ -8,7 +8,8 @@ struct Request: Decodable {
   let task, mode, raw, work: String
   let base, plate, mask, ai: String?
   let roi: [Int]?
-  let fixes: [[Float]]?
+  let fixes, repairs: [[Float]]?
+  let backgroundOnlyPass: Bool?
   let boxes: [Float]?
   let ev, strength: Float
 }
@@ -142,16 +143,38 @@ func background(
   try matchRatio(matte, w, h)
   var m = rgba(scale(matte, w, h))
   let bg = rgba(scale(neutral, w, h))
-  let changes = q.fixes ?? []
-  guard changes.allSatisfy({ $0.count == 6 && $0.allSatisfy({ $0 >= 0 && $0 <= 1 }) }) else {
+  let changes = q.fixes ?? [], zones = q.repairs ?? []
+  guard (changes + zones).allSatisfy({
+    $0.count == 6 && $0.allSatisfy({ $0 >= 0 && $0 <= 1 }) && $0[4] > 0 && $0[4] <= 0.25
+      && ($0[5] == 0 || $0[5] == 1)
+  }), zones.allSatisfy({ $0[0] < $0[2] && $0[1] < $0[3] }) else {
     throw Failure("修补坐标格式有误")
   }
+  let lightOnly = q.backgroundOnlyPass == true
+  var metrics = [Float](repeating: 0, count: 4)
   let frac = bp_blend(
-    &pixels, &m, bg, guide, Int32(pw), Int32(ph), Int32(w), Int32(h), q.mask == nil ? 1 : 0,
-    boxes.isEmpty ? nil : boxes, changes.flatMap { $0 }, Int32(changes.count))
+    &pixels, &m, bg, lightOnly ? nil : guide,
+    Int32(pw), Int32(ph), Int32(w), Int32(h), q.mask == nil ? 1 : 0, q.mode == "full" ? 1 : 0,
+    boxes.isEmpty ? nil : boxes, changes.flatMap { $0 }, Int32(changes.count),
+    zones.flatMap { $0 }, Int32(zones.count), &metrics)
+  guard frac != -4 else { throw Failure("原片白棚样本不足，请检查显影、保护蒙版和局部修补范围") }
   guard frac != -3 else { throw Failure("生成图缺少对应的人物轮廓，请核实编号并重新编辑当张照片") }
   guard frac > 0 else { throw Failure("蒙版覆盖异常或眼唇未受保护，请检查白前景、黑背景的蒙版") }
-  try write(thumbnail(image(m, w, h), 2400), q.work + "/render/matte.png")
+  let maps = image(m, w, h)
+  func exportMap(_ name: String, _ channel: CIVector) throws {
+    let gray = maps.applyingFilter("CIColorMatrix", parameters: [
+      "inputRVector": channel, "inputGVector": channel, "inputBVector": channel,
+    ])
+    try write(thumbnail(gray, 2400), q.work + "/render/" + name)
+  }
+  try exportMap("matte.png", CIVector(x: 1, y: 0, z: 0, w: 0))
+  try exportMap("repair.png", CIVector(x: 0, y: 1, z: 0, w: 0))
+  result["profile"] = "natural-v3"
+  result["backgroundOnlyPass"] = lightOnly
+  result["repairedPixels"] = Int(metrics[0])
+  result["protectedOverlap"] = Int(metrics[1])
+  result["highlightRisk"] = Int(metrics[2])
+  result["darkBorder"] = Int(metrics[3])
   result["whiteSamples"] = ratio
   result["foreground"] = frac
 }
@@ -236,7 +259,6 @@ func run(_ q: Request) throws -> [String: Any] {
   let b = q.boxes ?? []
   guard b.count == 24 || (!doFace && b.isEmpty) else { throw Failure("需要标出原图中的人脸框后重新检测") }
   var pixels = rgba(base)
-  if doBG { try background(&pixels, q, w, h, b, &info) }
   let out = q.work + "/render/"
   var comparison: CGRect?
   if !b.isEmpty {
@@ -259,6 +281,8 @@ func run(_ q: Request) throws -> [String: Any] {
     }
     try detail(&pixels, q, normalize(clean), w, h, b, &info)
   }
+  // Align eye detail against the untouched development before grading the scene.
+  if doBG { try background(&pixels, q, w, h, b, &info) }
   try write(image(pixels, w, h), out + "full.jpg")
   let decoded = try load(out + "full.jpg")
   guard decoded.extent.size == source.extent.size else { throw Failure("导出尺寸异常") }

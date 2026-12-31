@@ -1,4 +1,4 @@
 interface:
   display_name: "白棚"
-  short_description: "逐张清理白棚背景，保留 RAW 人像细节，修复眼部清晰度并交付原尺寸照片"
-  default_prompt: "用 $baipeng 处理这组白棚 RAW，逐张清理杂物，保留人物并自然增强眼部清晰度，导出原尺寸成片和对比页。"
+  short_description: "白棚自然光影修图，逐张清杂物，保留 RAW 发丝、眼妆和真实落地阴影"
+  default_prompt: "用 $baipeng 按自然光影流程处理全部白棚 RAW，逐张用内置生图辅助清理杂物，保留原片发丝和接触影，轻修双眼，原尺寸检查发顶和脸部后交付。"

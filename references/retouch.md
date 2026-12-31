@@ -2,7 +2,7 @@
 
 ## 画面目标
 
-亮而有层次的无缝白棚。中性或极轻微冷白，主体附近大面积背景可从 sRGB 249–254 起看，地面逐渐收暗，真实接触阴影可更深。参考图只决定调子。观察肤色、白衬衣边缘、黑衣暗部、发色及金属反光。用局部背景提亮，避免把整个人一起拉白。保留相机视角、倾斜、头顶留白、全身比例和脚底位置。
+默认采用明亮、有层次的自然光影。观察当张墙面亮暗方向、墙地过渡和鞋底、椅脚、道具的阴影。白墙可接近中性白，靠近人物、地面和边角允许逐渐收暗。无需让每一处都接近纯白。黑发和深衣保留暗部层次，白衣有褶皱和透光感。相机视角、倾斜、头顶留白、人物比例和脚底位置保持不变。
 
 ## 每张一次独立编辑
 
@@ -12,9 +12,16 @@
 
 可按单张内容改写以下提示词。
 
-> 只编辑这张真实棚拍照片的背景。移除【位置与杂物，例如左侧黑帘和门把手、顶部天花板管线、右下角露出的器材、地面污点与墙缝】。沿原来的透视和光向补齐明亮自然的无缝白棚，背景接近中性白，墙到地面柔和过渡，脚底与【道具】下有方向一致的轻微接触阴影。保留【实际人物和道具，例如手里的花、肩包细链、透明椅背和金属椅腿】。保持原图画幅比例、留白、焦距感、人物大小和准确位置。人物的脸、妆容、服装、姿势、手脚和发丝保持原样。禁止新增文字、图案、其他人或多余投影。只返回一张编辑后的完整照片。
+> 只编辑本张实拍照片的背景。移除【位置与杂物】，沿实拍光向和透视补齐明亮自然的无缝白棚。保留墙面微妙明暗、地面反光和【接地点】原有的接触阴影与柔和投影。保留【人物及实际道具】原来的构图、位置、大小、姿势、五官、服装和发丝。碎发与发缝自然透出同一面棚墙，避免白圈、硬切和蓝灰色边。保持原画幅比例、头顶留白和焦距感。不要新增文字、图案、其他人或投影。返回一张完整照片。
 
-合成时使用本帧返回图中的中性背景样本，屏蔽生成的人像与道具，将干净背景延展至主体轮廓内。自动蒙版以 RAW 边缘细化，并借当张生成图的位置确认细线道具。只有背景层调整到输出尺寸。以 RAW 原生人物作为主图，不把生成脸直接贴回。灰度蒙版可独立修改。算法无法可靠判断所有道具，特别是白花、透明件、边缘画外物和穿过鞋跟的门缝。
+> Edit only the background of this single studio photograph. Remove [objects and locations]. Extend the bright seamless white studio following the original light direction and perspective. Keep the wall's gentle falloff, floor reflections and the original contact and cast shadows at [contact points]. Preserve the composition, placement, scale, pose, face, clothes and fine hair of [subject and props]. The same wall should show naturally through flyaways and gaps in the hair. Avoid white halos, hard cutouts and blue-gray fringes. Keep the aspect ratio, headroom and lens perspective. Add no text, graphics, people or shadows. Return one complete photograph.
+
+## 保留头发和真实光影
+
+1. 以当张全分辨率显影为底。排除主体和杂物，测量周围白墙的亮度与偏色，用同帧生图的中性样本参考大范围棚光。沿原片的光向提亮，保持真实投影的方向、浓淡与虚实。空中抬起的鞋不应凭空增加接触影。
+2. 蒙版用于保护主体和限制局部修补。只标记需要清理的位置。手指与杯沿、透明椅、金属椅腿、鞋尖、花瓣等交叠处，先缩小修补范围，再用原图分辨率的笔画或手工蒙版修正。保留道具随景深产生的自然虚化。不要沿整个人物边缘统一擦除或羽化。
+3. `full` 用双眼间距估计头部范围。按每个像素的亮度连续校正发束与发缝，减少冷色棚墙在发缝里的残留。仅在亮墙和暗发交界减淡窄青边，不对边缘加锐或模糊。检查发顶与耳侧能否看到原来的细发、发间底色是否和外墙协调。额前道具、彩色假发、白发或侧脸需核对实际色彩，不能把真实发色当色边。
+4. 若仍像抠图，先比较同帧 RAW 显影和主版。看 `repair.png` 是否误盖头发，再看 `matte.png` 和 `repairs` 的范围。修补碰到碎发时先让出发边，重新检查局部棚光。整片墙过亮或光源方向改变时重做当张参考。禁止抹去碎发、统一贴纯白底、按轮廓画光圈或用假阴影弥补。
 
 ## 对焦偏软
 
@@ -23,6 +30,8 @@
 - 两眼都严重虚焦时，标注缺失细节不能可靠恢复。若明确允许 AI 补偿，按下面提示词编辑该帧未增强的 570 × 530 原生裁片。若有必要且获授权，可以同一人物、同妆造的邻近清晰帧作纹理参考，禁止转移姿态或五官。合成只借对齐后的受限高频，另存，说明有推测成分。
 
 > 编辑第一张脸部裁片，保持原画幅和眼睛位置。保持人物身份、表情、视线、妆容、睫毛走向、瞳色与光照。小幅改善失焦带来的睫毛、眼线和唇缘模糊，皮肤保留真实细节。不要放大眼睛、改变嘴形、改变脸型、美白、添加高光或磨皮。返回同构图单幅照片。
+
+> Edit the first face crop at the original framing and eye positions. Keep the person's identity, expression, gaze, makeup, eyelash direction, iris color and lighting. Gently reduce defocus on eyelashes, eyeliner and lip edges. Keep real skin texture. Do not enlarge the eyes, reshape the lips or face, whiten skin, add highlights or smooth the skin. Return a single image with the same composition.
 
 ## 逐张复核
 
